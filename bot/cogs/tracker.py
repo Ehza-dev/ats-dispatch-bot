@@ -94,6 +94,21 @@ class TrackerCog(commands.Cog):
         embed.set_footer(text=f"{len(players)} player(s) online")
         return embed
 
+    async def _find_existing_leaderboard_message(self, channel, global_=False):
+        if not channel or not isinstance(channel, discord.TextChannel):
+            return None
+
+        expected_title = "🏆 All-Time Leaderboard" if global_ else "📅 Monthly Leaderboard"
+        async for msg in channel.history(limit=50):
+            if msg.author != self.bot.user:
+                continue
+            if not msg.embeds:
+                continue
+            embed = msg.embeds[0]
+            if embed.title == expected_title:
+                return msg
+        return None
+
     # ========== PERSISTENT MESSAGE HANDLING ==========
     async def _post_or_update_leaderboard(self, channel_id, global_=False):
         if not channel_id:
@@ -110,15 +125,35 @@ class TrackerCog(commands.Cog):
         key = "global_leaderboard" if global_ else "monthly_leaderboard"
         msg_id, stored_chan_id = get_persistent_message(key)
 
-        if msg_id:
+        if msg_id and stored_chan_id:
             try:
-                msg = await channel.fetch_message(msg_id)
-                await msg.edit(embed=embed)
-                return
+                stored_channel = self.bot.get_channel(stored_chan_id) or await self.bot.fetch_channel(stored_chan_id)
+                if stored_channel and isinstance(stored_channel, discord.TextChannel):
+                    msg = await stored_channel.fetch_message(msg_id)
+                    await msg.edit(embed=embed)
+                    return
             except (discord.NotFound, discord.Forbidden):
-                pass
+                print(f"[Tracker] Persistent leaderboard message missing or inaccessible: {msg_id} in {stored_chan_id}")
             except Exception as exc:
-                print(f"[Tracker] Error editing leaderboard: {exc}")
+                print(f"[Tracker] Error editing persistent leaderboard message: {exc}")
+
+        try:
+            channel = self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+            if not isinstance(channel, discord.TextChannel):
+                return
+        except Exception:
+            return
+
+        # If the stored message failed, try to recover an existing leaderboard message in the configured channel.
+        recovered_msg = await self._find_existing_leaderboard_message(channel, global_)
+        if recovered_msg:
+            set_persistent_message(key, recovered_msg.id, channel_id)
+            try:
+                await recovered_msg.edit(embed=embed)
+                print(f"[Tracker] Recovered leaderboard message and updated stored metadata: {recovered_msg.id}")
+                return
+            except Exception as exc:
+                print(f"[Tracker] Error editing recovered leaderboard message: {exc}")
 
         try:
             msg = await channel.send(embed=embed)
@@ -286,20 +321,38 @@ class TrackerCog(commands.Cog):
         embed = self._build_leaderboard_embed(global_=False)
 
         msg_id, stored_chan = get_persistent_message("monthly_leaderboard")
-        channel = interaction.channel
 
-        if msg_id and stored_chan == channel.id:
+        if msg_id and stored_chan:
             try:
-                msg = await channel.fetch_message(msg_id)
+                target_channel = self.bot.get_channel(stored_chan) or await self.bot.fetch_channel(stored_chan)
+                msg = await target_channel.fetch_message(msg_id)
                 await msg.edit(embed=embed)
-                await interaction.response.send_message("✅ Leaderboard refreshed!", ephemeral=True)
+                await interaction.response.send_message(
+                    "✅ Leaderboard refreshed!", ephemeral=True
+                )
                 return
             except (discord.NotFound, discord.Forbidden):
-                pass
+                print(f"[Tracker] Persistent leaderboard message missing or inaccessible: {msg_id} in {stored_chan}")
+            except Exception as exc:
+                print(f"[Tracker] Error editing persistent leaderboard message: {exc}")
 
-        msg = await channel.send(embed=embed)
-        set_persistent_message("monthly_leaderboard", msg.id, channel.id)
-        await interaction.response.send_message("✅ Leaderboard posted! It will auto-update as players join/leave.", ephemeral=True)
+        target_channel_id = cfg.leaderboard_channel_id or (interaction.channel.id if not msg_id else None)
+        if target_channel_id is None:
+            await interaction.response.send_message(
+                "❌ No valid leaderboard channel configured and no existing leaderboard message found.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            target_channel = self.bot.get_channel(target_channel_id) or await self.bot.fetch_channel(target_channel_id)
+            msg = await target_channel.send(embed=embed)
+            set_persistent_message("monthly_leaderboard", msg.id, target_channel_id)
+            await interaction.response.send_message(
+                "✅ Leaderboard posted! It will auto-update as players join/leave.", ephemeral=True
+            )
+        except Exception as exc:
+            await interaction.response.send_message(f"❌ Failed to post leaderboard: {exc}", ephemeral=True)
 
     @app_commands.command(name="lifetime", description="Show top players by all-time playtime")
     async def cmd_global(self, interaction: discord.Interaction):

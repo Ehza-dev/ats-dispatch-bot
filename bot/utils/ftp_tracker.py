@@ -135,6 +135,8 @@ def archive_monthly_data(conn):
     conn.execute("UPDATE metadata SET value = ? WHERE key = 'current_period'", (new_period,))
     conn.execute("UPDATE metadata SET value = ? WHERE key = 'last_reset'", (now,))
     conn.execute("DELETE FROM monthly_stats")
+    # Persist the archive/delete operations
+    conn.commit()
     
     return current_period, new_period
 
