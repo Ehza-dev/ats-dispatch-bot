@@ -198,6 +198,8 @@ class TrackerCog(commands.Cog):
         if not cfg.tracker_enabled:
             return
 
+        check_and_perform_monthly_reset()
+
         lines, current_uptime = await asyncio.to_thread(
             fetch_log_new_bytes, self._last_known_uptime
         )
@@ -250,7 +252,6 @@ class TrackerCog(commands.Cog):
         # ========== SAVE STATE ==========
         save_offset(current_uptime, self._last_known_iso)
         self._last_known_uptime = current_uptime
-        check_and_perform_monthly_reset()
 
         # Update persistent leaderboard if events happened
         if had_events:
@@ -354,8 +355,20 @@ class TrackerCog(commands.Cog):
         except Exception as exc:
             await interaction.response.send_message(f"❌ Failed to post leaderboard: {exc}", ephemeral=True)
 
-    @app_commands.command(name="lifetime", description="Show top players by all-time playtime")
+    @app_commands.command(name="global", description="Show top players by all-time playtime")
     async def cmd_global(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        embed = self._build_leaderboard_embed(global_=True)
+        await interaction.followup.send(embed=embed)
+
+    @app_commands.command(name="alltime", description="Show top players by all-time playtime")
+    async def cmd_alltime(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        embed = self._build_leaderboard_embed(global_=True)
+        await interaction.followup.send(embed=embed)
+
+    @app_commands.command(name="lifetime", description="Show top players by all-time playtime")
+    async def cmd_lifetime(self, interaction: discord.Interaction):
         await interaction.response.defer()
         embed = self._build_leaderboard_embed(global_=True)
         await interaction.followup.send(embed=embed)

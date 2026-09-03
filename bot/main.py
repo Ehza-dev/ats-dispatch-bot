@@ -31,7 +31,9 @@ async def load_all_cogs():
             await bot.load_extension(ext)   # await the coroutine!
             print(f"[+] Loaded cog: {ext}")
         except Exception as exc:
-            print(f"[!] Failed to load {ext}: {exc!r}")
+            print(f"[!] Failed to load {ext}: {exc!r}", flush=True)
+            import traceback
+            traceback.print_exc()
 
 
 @bot.event

@@ -29,6 +29,36 @@ def test_record_leave_updates_open_session(tmp_path, monkeypatch):
     assert row[1] == duration
 
 
+def test_monthly_reset_uses_one_period_and_is_retryable(tmp_path, monkeypatch):
+    db_path = tmp_path / "tracker.db"
+    monkeypatch.setattr(ftp_tracker, "DB_PATH", db_path)
+    monkeypatch.setattr(ftp_tracker, "_current_period_now", lambda: "2026-09")
+
+    conn = ftp_tracker.init_db()
+    conn.execute("UPDATE metadata SET value = '2026-08' WHERE key = 'current_period'")
+    conn.execute(
+        "INSERT INTO monthly_stats (name, total_seconds, session_count, last_seen, period) "
+        "VALUES ('Alice', 3600, 1, '2026-08-15T00:00:00', '2026-08')"
+    )
+    conn.commit()
+    conn.close()
+
+    assert ftp_tracker.check_and_perform_monthly_reset() == (True, "2026-08", "2026-09")
+    assert ftp_tracker.check_and_perform_monthly_reset() == (False, None, None)
+
+    conn = ftp_tracker.init_db()
+    archived = conn.execute(
+        "SELECT name, total_seconds, period FROM monthly_archive"
+    ).fetchall()
+    current_period = conn.execute(
+        "SELECT value FROM metadata WHERE key = 'current_period'"
+    ).fetchone()[0]
+    conn.close()
+
+    assert archived == [("Alice", 3600, "2026-08")]
+    assert current_period == "2026-09"
+
+
 def test_query_server_uses_configured_host_and_port(monkeypatch):
     calls = []
 

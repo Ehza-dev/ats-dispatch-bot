@@ -23,6 +23,18 @@ from ..config import cfg
 DB_PATH = Path(__file__).parent.parent / "tracker.db"
 STATE_PATH = Path(__file__).parent.parent / "ftp_offset.json"
 
+
+def _eastern_now():
+    try:
+        eastern = ZoneInfo("America/New_York")
+    except Exception:
+        eastern = timezone(timedelta(hours=-5))
+    return datetime.now(eastern)
+
+
+def _current_period_now():
+    return _eastern_now().strftime("%Y-%m")
+
 # Regex patterns for ATS log format
 # Uptime: HH:MM:SS.mmm from lines like "62:42:06.446 : [MP] ..."
 UPTIME_RE = re.compile(r'^(\d+):(\d{2}):(\d{2})\.(\d{3})')
@@ -89,7 +101,7 @@ def init_db():
         )
     """)
     
-    current_period = datetime.utcnow().strftime("%Y-%m")
+    current_period = _current_period_now()
     conn.execute(
         "INSERT OR IGNORE INTO metadata (key, value) VALUES ('current_period', ?)",
         (current_period,)
@@ -112,7 +124,7 @@ def get_current_period():
 
 def is_new_period():
     current_period = get_current_period()
-    now = datetime.utcnow().strftime("%Y-%m")
+    now = _current_period_now()
     return now != current_period
 
 def archive_monthly_data(conn):
@@ -120,18 +132,13 @@ def archive_monthly_data(conn):
     now = datetime.now(timezone.utc).isoformat()
 
     conn.execute("""
-        INSERT INTO monthly_archive (name, total_seconds, session_count, period, archived_at)
+        INSERT OR IGNORE INTO monthly_archive (name, total_seconds, session_count, period, archived_at)
         SELECT name, total_seconds, session_count, ?, ?
         FROM monthly_stats
     """, (current_period, now))
     
     # Set new current period based on Eastern Time (America/New_York)
-    try:
-        EST = ZoneInfo("America/New_York")
-    except Exception:
-        # tzdata may not be available on the system; fall back to fixed -05:00 offset
-        EST = timezone(timedelta(hours=-5))
-    new_period = datetime.now(EST).strftime("%Y-%m")
+    new_period = _current_period_now()
     conn.execute("UPDATE metadata SET value = ? WHERE key = 'current_period'", (new_period,))
     conn.execute("UPDATE metadata SET value = ? WHERE key = 'last_reset'", (now,))
     conn.execute("DELETE FROM monthly_stats")
